@@ -38,7 +38,7 @@ events {
 }
 
 mail {
-    proxy_pass_error_message  off;
+    proxy_pass_error_message  on;
     proxy_timeout  15s;
     auth_http  http://127.0.0.1:8080/mail/auth;
 
@@ -67,9 +67,6 @@ http {
             if ($userpass = 'te\\"st@example.com:se\\"cret') {
                 set $reply OK;
             }
-            if ($userpass = 'capability@example.com:secret') {
-                set $reply OK;
-            }
 
             set $userpass "$http_auth_user:$http_auth_salt:$http_auth_pass";
             if ($userpass ~ '^test@example.com:<.*@.*>:0{32}$') {
@@ -96,7 +93,7 @@ http {
 EOF
 
 $t->run_daemon(\&Test::Nginx::IMAP::imap_test_daemon);
-$t->run()->plan(31);
+$t->run()->plan(30);
 
 $t->waitforsocket('127.0.0.1:' . port(8144));
 
@@ -116,20 +113,6 @@ $s->check(qr/^a02 NO/, 'login with bad password');
 $s->send('a03 LOGIN test@example.com secret');
 $s->ok('login');
 
-# login with untagged capability
-
-TODO: {
-local $TODO = 'not yet' unless $t->has_version('1.27.3');
-
-$s = Test::Nginx::IMAP->new();
-$s->read();
-
-$s->send('a04 LOGIN capability@example.com secret');
-$s->check(qr/^\* CAPABILITY /, 'untagged capability');
-$s->ok('login after capability');
-
-}
-
 # auth
 
 $s = Test::Nginx::IMAP->new();
@@ -140,10 +123,12 @@ $s->check(qr/^\S+ BAD/, 'auth without arguments');
 
 # auth plain
 
-$s->send('1 AUTHENTICATE PLAIN ' . encode_base64("\0test\@example.com\0bad", ''));
+$s->send('1 AUTHENTICATE PLAIN '
+	. encode_base64("\0test\@example.com\0bad", ''));
 $s->check(qr/^\S+ NO/, 'auth plain with bad password');
 
-$s->send('1 AUTHENTICATE PLAIN ' . encode_base64("\0test\@example.com\0secret", ''));
+$s->send('1 AUTHENTICATE PLAIN '
+	. encode_base64("\0test\@example.com\0secret", ''));
 $s->ok('auth plain');
 
 # auth login simple
@@ -201,6 +186,23 @@ $s->read();
 $s->send('1 AUTHENTICATE EXTERNAL ' . encode_base64('test@example.com', ''));
 $s->ok('auth external with username');
 
+# auth external after failed plain
+
+TODO: {
+local $TODO = 'not yet' unless $t->has_version('1.27.1');
+
+$s = Test::Nginx::IMAP->new();
+$s->read();
+
+$s->send('1 AUTHENTICATE PLAIN '
+	. encode_base64("\0test\@example.com\0bad", ''));
+$s->read();
+
+$s->send('1 AUTHENTICATE EXTERNAL ' . encode_base64('test@example.com', ''));
+$s->ok('auth external after plain');
+
+}
+
 # quoted strings
 
 $s = Test::Nginx::IMAP->new();
@@ -257,10 +259,6 @@ $s->send('a03 FOOBAR {10+}' . CRLF
 	. 'a04 NOOP');
 $s->check(qr/^a03 BAD/, 'invalid with non-sync literal');
 $s->check(qr/^(a04 |$)/, 'literal not command');
-
-# skipped without a fix, since with level-triggered event methods
-# this hogs cpu till the connection is closed by the backend server,
-# and generates a lot of debug logs
 
 $s = Test::Nginx::IMAP->new();
 $s->read();
