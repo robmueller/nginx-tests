@@ -108,7 +108,7 @@ EOF
 $t->run_daemon(\&Test::Nginx::IMAP::imap_test_daemon);
 $t->run_daemon(\&Test::Nginx::POP3::pop3_test_daemon);
 $t->run_daemon(\&Test::Nginx::SMTP::smtp_test_daemon);
-$t->try_run('no oauth support')->plan(48);
+$t->try_run('no oauth support')->plan(49);
 
 $t->waitforsocket('127.0.0.1:' . port(8144));
 $t->waitforsocket('127.0.0.1:' . port(8111));
@@ -131,6 +131,12 @@ my $token_saslfail = encode_base64(
 	"n,a=test\@example.com,\001auth=Bearer saslfail\001\001", '');
 my $token_bad = encode_base64(
 	"n,a=test\@example.com,\001auth=Bearer bad\001\001", '');
+
+# a valid token whose encoded length exceeds the legacy 128-byte POP3 buffer;
+# padded with an ignored host= field, so login/token remain valid
+my $token_long = encode_base64(
+	"n,a=test\@example.com,\001host=" . ("x" x 200)
+	. "\001auth=Bearer secretok\001\001", '');
 
 my $token_xoauth2 = encode_base64(
 	"user=test\@example.com\001auth=Bearer secretok\001\001", '');
@@ -247,6 +253,13 @@ $s = Test::Nginx::POP3->new();
 $s->read();
 $s->send('AUTH OAUTHBEARER ' . $token);
 $s->ok('pop3 oauthbearer success');
+
+# token longer than the legacy 128-byte POP3 buffer (pop3_client_buffer)
+
+$s = Test::Nginx::POP3->new();
+$s->read();
+$s->send('AUTH OAUTHBEARER ' . $token_long);
+$s->ok('pop3 oauthbearer long token success');
 
 $s = Test::Nginx::POP3->new();
 $s->read();
